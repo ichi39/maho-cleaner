@@ -92,7 +92,7 @@ const scriptPool=c=>KATA.includes(c)?KATA:HIRA;
 /* ====== 画面 ====== */
 const cv=document.getElementById('cv'),cx=cv.getContext('2d');
 const DPR=Math.min(2,window.devicePixelRatio||1);cv.width=W*DPR;cv.height=H*DPR;
-const S={word:'りんご',emoji:'🍎',slots:[],tiles:[],clutter:[],parts:[],score:{p:0,r:0},done:false,doneT:0,t:0,drag:null,hint:null,hintCool:0,
+const S={word:'りんご',emoji:'🍎',slots:[],tiles:[],clutter:[],parts:[],score:{p:0,r:0},done:false,doneT:0,t:0,drags:new Map(),hint:null,hintCool:0,
   opt:{fam:.4,guide:.55,decoy:4,cover:.6,rival:true,delay:9,auto:true,snd:true},rec:{rounds:0,pw:0,rw:0},rival:null,idN:1,boxBump:0,lastX:0,lastY:0};
 
 /* ====== おと ====== */
@@ -112,7 +112,7 @@ function setWord(w,emoji){
 }
 function newRound(){
   const ch=[...S.word],n=ch.length,o=S.opt;
-  S.score={p:0,r:0};S.done=false;S.doneT=0;S.drag=null;S.hint=null;S.parts.length=0;S.idN=1;
+  S.score={p:0,r:0};S.done=false;S.doneT=0;S.drags=new Map();S.hint=null;S.parts.length=0;S.idN=1;
   /* 看板: なれたもじが おおいほど、じぶんで はめる かずが ふえる(1〜3こ) */
   const cand=[...Array(n).keys()].filter(i=>ch[i]!=='ー'),m=Math.max(1,Math.min(3,cand.length,Math.round(n*o.fam)||1)),blank=new Set(shuf(cand).slice(0,m));   /* 「ー」は いつも かいてある */
   const sw=Math.min(66,300/n),total=n*sw,x0=(W-total)/2;
@@ -227,11 +227,14 @@ cv.addEventListener('pointerdown',e=>{
   if(inR(p,SOAP)){hint();return;}
   const c=clutterAt(p.x,p.y);if(c){sweep(c,'p');return;}
   const t=tileAt(p.x,p.y);
-  if(t){cv.setPointerCapture(e.pointerId);t.state='drag';S.drag={t,dx:t.x-p.x,dy:t.y-p.y};}
+  if(t){try{cv.setPointerCapture(e.pointerId);}catch(_){}t.state='drag';S.drags.set(e.pointerId,{t,dx:t.x-p.x,dy:t.y-p.y});}
 });
-cv.addEventListener('pointermove',e=>{if(!S.drag)return;const p=pos(e),t=S.drag.t;t.x=Math.max(TS/2,Math.min(W-TS/2,p.x+S.drag.dx));t.y=Math.max(TS/2,Math.min(H-TS/2,p.y+S.drag.dy));});
-function release(){
-  if(!S.drag)return;const t=S.drag.t;S.drag=null;
+/* ゆびごとの ドラッグ(2にんで おなじに うごかせる) */
+cv.addEventListener('pointermove',e=>{const d=S.drags.get(e.pointerId);if(!d)return;const p=pos(e),t=d.t;t.x=Math.max(TS/2,Math.min(W-TS/2,p.x+d.dx));t.y=Math.max(TS/2,Math.min(H-TS/2,p.y+d.dy));});
+function release(e){
+  const d=S.drags.get(e.pointerId);if(!d)return;S.drags.delete(e.pointerId);
+  try{cv.releasePointerCapture(e.pointerId);}catch(_){}
+  const t=d.t;if(t.state!=='drag')return;
   /* いちばん ちかい あきの ところ */
   let best=null,bd=1e9;for(const s of S.slots){if(s.filled)continue;const c=slotC(s),d=Math.hypot(c.x-t.x,c.y-t.y);if(d<bd){bd=d;best=s;}}
   if(best&&bd<50){
@@ -239,7 +242,7 @@ function release(){
     else{t.state='ret';t.shake=.5;best.shake=.4;soft();}   /* ちがう: ぶるっと して もどる */
   }else{t.state='room';t.hx=t.x;t.hy=t.y;}
 }
-cv.addEventListener('pointerup',release);cv.addEventListener('pointercancel',release);
+cv.addEventListener('pointerup',release);cv.addEventListener('pointercancel',release);cv.addEventListener('lostpointercapture',release);
 function hint(){
   if(S.hintCool>0)return;S.hintCool=1;
   const need=S.tiles.filter(t=>t.need>0&&t.state==='room'&&emptySlotFor(t.ch));if(!need.length)return;
