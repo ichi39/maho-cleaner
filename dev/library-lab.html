@@ -109,7 +109,7 @@ const BOOK={x:30,y:123,w:300,h:216},WIN={x:104,y:14,w:152,h:88};
 const SPK={x:BOOK.x+BOOK.w-46,y:BOOK.y+6,w:40,h:40};
 const SLOTY=300,CAND={x:34,y:372,w:292,h:150};
 let G=null;
-const S={w:'',it:null,sp:null,chars:[],hidden:new Set(),slots:[],L:[],phase:'load',t:0,mist:0,weird:0,weirdT:0,weirdSlot:null,drag:null,parts:[],m:null,morph:null,weather:null,day:1,wpart:[],
+const S={w:'',it:null,sp:null,chars:[],hidden:new Set(),slots:[],L:[],phase:'load',t:0,mist:0,weird:0,weirdT:0,weirdSlot:null,drags:new Map(),voiceL:null,parts:[],m:null,morph:null,weather:null,day:1,wpart:[],
   opt:{hide:1,cand:3,assist:false,rare:.15,voice:true,snd:true,pat:'rand',forceRare:null},dust:null,aud:[],notes:[],shake:0,spPop:0,wordA:1,doneInfo:'',hintCool:0,speakT:null};
 
 /* ====== おと ====== */
@@ -164,7 +164,7 @@ function melodyOf(word){
 function wordList(){return G.ITEMS.filter(it=>it[3]!=='special'&&[...it[0]].length>=2&&[...it[0]].length<=5).map(it=>it[0]);}
 function startWord(w){
   const it=G.ITEMS.find(i=>i[0]===w);if(!it)return;
-  S.w=w;S.it=it;S.sp=G.spr(it[1],it[2]);S.chars=[...w];S.phase='clean';S.t=0;S.m=null;S.morph=null;S.parts.length=0;S.weird=0;S.drag=null;S.notes=[];S.spPop=0;S.weirdImg=null;S.wordA=1;S.mist=0;S.shake=0;
+  S.w=w;S.it=it;S.sp=G.spr(it[1],it[2]);S.chars=[...w];S.phase='clean';S.t=0;S.m=null;S.morph=null;S.parts.length=0;S.weird=0;S.drags=new Map();S.voiceL=null;clearInterval(S.speakT);S.notes=[];S.spPop=0;S.weirdImg=null;S.wordA=1;S.mist=0;S.shake=0;
   const n=S.chars.length,hideN=Math.max(1,Math.min(S.opt.hide,n-1)),cand0=[...Array(n).keys()].filter(i=>S.chars[i]!=='ー');
   S.hidden=new Set(shuf(cand0).slice(0,hideN));
   const sz=Math.min(58,Math.floor(270/n)),total=n*sz,x0=W/2-total/2+sz/2;
@@ -217,23 +217,32 @@ cv.addEventListener('pointerdown',e=>{
   if(S.phase!=='play')return;
   if(p.x>=SPK.x&&p.x<=SPK.x+SPK.w&&p.y>=SPK.y&&p.y<=SPK.y+SPK.h){readWord();return;}
   for(let i=S.L.length-1;i>=0;i--){const L=S.L[i];if(L.st!=='free'||L.appear<.5)continue;
-    if(Math.abs(p.x-L.x)<S.sz*.6&&Math.abs(p.y-L.y)<S.sz*.6){cv.setPointerCapture(e.pointerId);L.st='drag';L.tx=L.x;L.ty=L.y;S.drag={L,dx:L.x-p.x,dy:L.y-p.y};
-      speak(L.ch);clearInterval(S.speakT);S.speakT=setInterval(()=>{if(S.drag)speak(S.drag.L.ch);},900);return;}}
+    if(Math.abs(p.x-L.x)<S.sz*.6&&Math.abs(p.y-L.y)<S.sz*.6){try{cv.setPointerCapture(e.pointerId);}catch(_){}L.st='drag';L.tx=L.x;L.ty=L.y;
+      S.drags.set(e.pointerId,{L,dx:L.x-p.x,dy:L.y-p.y});voiceSync();return;}}
 });
 cv.addEventListener('pointermove',e=>{
   const p=pos(e);
   if(S.phase==='clean'&&S.dust&&S.dust.last){const d=S.dust,dx=p.x-d.last.x,dy=p.y-d.last.y,dist=Math.hypot(dx,dy),step=10;
     if(dist>=step){const n=Math.floor(dist/step);for(let i=1;i<=n;i++)wipe(d.last.x+dx*i/n,d.last.y+dy*i/n);d.last={x:p.x,y:p.y};}return;}
-  if(!S.drag)return;const L=S.drag.L;L.tx=Math.max(20,Math.min(W-20,p.x+S.drag.dx));L.ty=Math.max(20,Math.min(H-20,p.y+S.drag.dy));
+  const d=S.drags.get(e.pointerId);if(!d)return;const L=d.L;L.tx=Math.max(20,Math.min(W-20,p.x+d.dx));L.ty=Math.max(20,Math.min(H-20,p.y+d.dy));
 });
-function release(){
+/* よみあげは いちばん はやく つかんだ ゆびの もじ。その ゆびが はなれたら つぎに はやい ゆび */
+function voiceSync(){
+  const d=S.drags.values().next().value,L=d?d.L:null;
+  if(L===S.voiceL)return;S.voiceL=L;clearInterval(S.speakT);stopVoice();
+  if(L){speak(L.ch);S.speakT=setInterval(()=>{if(S.voiceL===L)speak(L.ch);},900);}
+}
+function release(e){
   if(S.dust)S.dust.last=null;
-  if(!S.drag)return;const L=S.drag.L;S.drag=null;clearInterval(S.speakT);stopVoice();
+  const d=S.drags.get(e.pointerId);if(!d)return;S.drags.delete(e.pointerId);
+  try{cv.releasePointerCapture(e.pointerId);}catch(_){}
+  voiceSync();
+  const L=d.L;if(L.st!=='drag')return;
   let best=null,bd=1e9;for(const s of S.slots){if(s.filled||s.reserved)continue;const d=Math.hypot(s.x-L.x,s.y-L.y);if(d<bd){bd=d;best=s;}}
   if(best&&bd<S.sz*1.3){L.st='snap';L.slot=best.i;L.sx=L.x;L.sy=L.y;L.age=0;L.fresh=true;best.reserved=true;}
   else{L.st='free';L.bx=L.x;L.by=L.y;}
 }
-cv.addEventListener('pointerup',release);cv.addEventListener('pointercancel',release);
+cv.addEventListener('pointerup',release);cv.addEventListener('pointercancel',release);cv.addEventListener('lostpointercapture',release);
 
 /* ====== あたりはんてい・おとり ====== */
 function arrive(L){
@@ -452,7 +461,7 @@ function draw(now){
         cx.imageSmoothingEnabled=false;
         for(let b=0;b<14;b++){const hx=Math.sin(s.seed*7+b*2.3),hy=Math.cos(s.seed*5+b*1.7),rr=3+((b*37+s.seed*13)%3|0);cx.fillStyle=b%3?'#a89886':'#8a7a68';cx.fillRect(Math.round(s.x+hx*S.sz*.32-rr/2),Math.round(s.y+hy*S.sz*.32-rr/2),rr,rr);}
         if(S.phase==='play'&&Math.sin(t*3+s.seed)>.2){cx.fillStyle='#fff6a0';cx.fillRect(Math.round(s.x+10),Math.round(s.y-14),3,1);cx.fillRect(Math.round(s.x+11),Math.round(s.y-15),1,3);}
-        if(S.opt.assist&&S.drag&&S.drag.L.ch===s.ch&&Math.hypot(S.drag.L.x-s.x,S.drag.L.y-s.y)<S.sz*1.3){const gr=cx.createRadialGradient(s.x,s.y,0,s.x,s.y,S.sz*.95);gr.addColorStop(0,'rgba(255,226,122,.7)');gr.addColorStop(1,'rgba(255,226,122,0)');cx.fillStyle=gr;cx.fillRect(s.x-S.sz,s.y-S.sz,S.sz*2,S.sz*2);}
+        if(S.opt.assist&&[...S.drags.values()].some(d=>d.L.ch===s.ch&&Math.hypot(d.L.x-s.x,d.L.y-s.y)<S.sz*1.3)){const gr=cx.createRadialGradient(s.x,s.y,0,s.x,s.y,S.sz*.95);gr.addColorStop(0,'rgba(255,226,122,.7)');gr.addColorStop(1,'rgba(255,226,122,0)');cx.fillStyle=gr;cx.fillRect(s.x-S.sz,s.y-S.sz,S.sz*2,S.sz*2);}
       }
       cx.restore();
     });
