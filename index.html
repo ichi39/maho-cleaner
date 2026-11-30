@@ -1629,7 +1629,7 @@ function rawOf(notes,sr,len,wrap){
 }
 function toBuf(r){const b=AU.ctx.createBuffer(1,r.d.length,r.sr);b.getChannelData(0).set(r.d);return b;}
 for(const k in SFX_DEFS){REC=[];SFX_DEFS[k]();const n=REC;REC=null;AU.rawS[k]=rawOf(n,24000);}
-const busyNow=()=>screen==='puzzle'||!!(typeof drag!=='undefined'&&drag);
+const busyNow=()=>screen==='puzzle'||!!(typeof drags!=='undefined'&&drags.size);
 function buildTrack(key){
   const src=BGM_DATA[key];if(!src||AU.dec[key])return;AU.dec[key]='busy';
   const n=src.n,a=src.a,buf=new ArrayBuffer(44+n*2),dv=new DataView(buf),ws=(o,t)=>{for(let i=0;i<t.length;i++)dv.setUint8(o+i,t.charCodeAt(i));};
@@ -2063,7 +2063,7 @@ function stepL(dt){
 function openPuzzle(j){S.hint=false;try{const w=S.r.items[j][0];warmClips([w,...w]);}catch(e){}
   const r0=S.r,it=r0.items[j];
   P.tok++;P.slots=[];P.j=j;P.word=it[0];P.chars=[...it[0]];const n=P.chars.length;
-  P.filled=Array(n).fill(false);P.prog=Array(n).fill(0);P.sp=spr(it[1],it[2]);P.done=false;P.cel=0;pzParts.length=0;lparts.length=0;lrings.length=0;P.hot=-1;P.arrived=0;P.doneT=0;
+  P.filled=Array(n).fill(false);P.prog=Array(n).fill(0);P.sp=spr(it[1],it[2]);P.done=false;P.cel=0;pzParts.length=0;lparts.length=0;lrings.length=0;drags.clear();pzHold.L=null;pzHotSync();P.arrived=0;P.doneT=0;
   const order=shuffle([...Array(n).keys()]);
   P.fl=P.chars.map((_,i)=>{
     const a=Math.round(i*SP/n),b=Math.round((i+1)*SP/n),w=(b-a)*SC;
@@ -2146,7 +2146,16 @@ function finishItem(){
   if(S.done.every(Boolean))setTimeout(()=>{if(screen==='room')showClear();},1500);
 }
 /* ドラッグ操作(タップでは はめられない) */
-let drag=null;
+/* ゆびごとの ドラッグ(pointerId → ドラッグ)。Map は つかんだ じゅんに ならぶ */
+const drags=new Map();
+/* よみあげは いちばん はやく つかんだ ゆびの もじ。その ゆびが はなれたら つぎに はやい ゆび */
+function holdOwner(m){for(const d of m.values())if(d.ready)return d;return null;}
+function holdSync(m,st,hard){
+  const d=holdOwner(m),L=d&&!d.quiet?d.L:null;
+  if(L===st.L)return;st.L=L;
+  if(L)startHold(L.ch);else stopHold(hard);
+}
+const pzHold={L:null};
 const lpt=e=>{const r=lcv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};};
 function stopVoice(hard){stopHold(hard);}
 function nearSlot(L,maxD){
@@ -2157,37 +2166,45 @@ function nearSlot(L,maxD){
 lcv.addEventListener('pointerdown',e=>{
   if(P.done&&P.dance&&P.doneT>.3&&P.tl&&P.tl.voiceEnd){P.tok++;finishItem();return;}
   if(P.done||!P.slots.length)return;initAudio();
+  if(drags.has(e.pointerId))return;
   const p=lpt(e);let best=null,bd=P.sz*.75;
   P.L.forEach(L=>{if(L.st!=='free'&&L.st!=='back')return;const d=Math.hypot(p.x-L.x,p.y-L.y);if(d<bd){bd=d;best=L;}});
-  if(!best)return;e.preventDefault();lcv.setPointerCapture(e.pointerId);stopFinger();
+  if(!best)return;e.preventDefault();try{lcv.setPointerCapture(e.pointerId);}catch(_){}stopFinger();
   P.L.splice(P.L.indexOf(best),1);P.L.push(best);
-  {const ch=best.ch;setTimeout(()=>{if(drag&&drag.L===best)startHold(ch);},40);}
   best.st='drag';best.px0=best.x;best.py0=best.y;best.tx=best.x;best.ty=best.y;
-  drag={L:best,ox:best.x-p.x,oy:best.y-p.y,sx:p.x,sy:p.y,moved:false};
+  const d={id:e.pointerId,L:best,ox:best.x-p.x,oy:best.y-p.y,sx:p.x,sy:p.y,moved:false,hot:-1,quiet:false,ready:false};
+  drags.set(e.pointerId,d);
+  setTimeout(()=>{if(drags.get(d.id)===d){d.ready=true;holdSync(drags,pzHold);}},40);
 });
 lcv.addEventListener('pointermove',e=>{
-  if(!drag)return;const p=lpt(e),L=drag.L;
-  if(Math.hypot(p.x-drag.sx,p.y-drag.sy)>8)drag.moved=true;
-  let tx=p.x+drag.ox,ty=p.y+drag.oy;
+  const d=drags.get(e.pointerId);if(!d)return;const p=lpt(e),L=d.L;
+  if(Math.hypot(p.x-d.sx,p.y-d.sy)>8)d.moved=true;
+  let tx=p.x+d.ox,ty=p.y+d.oy;
   const m=P.sz*.5;tx=Math.max(m,Math.min(P.W-m,tx));ty=Math.max(m,Math.min(P.H-m,ty));
   const i=nearSlot({ch:L.ch,x:tx,y:ty},P.sz*1.5);
-  if(i>=0){const s=P.slots[i],d=Math.hypot(tx-s.x,ty-s.y),pull=Math.max(0,1-d/(P.sz*1.5))*.35;tx+=(s.x-tx)*pull;ty+=(s.y-ty)*pull;}
-  if(i!==P.hot){P.hot=i;if(i>=0){hoverSfx();if(IS_IOS&&!drag.quiet){drag.quiet=true;stopHold(false);}}
-    else if(drag.quiet){drag.quiet=false;startHold(L.ch);}}
+  if(i>=0){const s=P.slots[i],dd=Math.hypot(tx-s.x,ty-s.y),pull=Math.max(0,1-dd/(P.sz*1.5))*.35;tx+=(s.x-tx)*pull;ty+=(s.y-ty)*pull;}
+  if(i!==d.hot){d.hot=i;pzHotSync();if(i>=0)hoverSfx();
+    /* iOS では わくに ちかづいたら こえを とめる(はなれたら また よむ) */
+    if(IS_IOS){d.quiet=i>=0;holdSync(drags,pzHold);}}
   L.tx=tx;L.ty=ty;
 });
-function endDrag(){
-  if(!drag)return;const L=drag.L,moved=drag.moved;drag=null;stopVoice();
-  const hot=P.hot;P.hot=-1;
+/* ひかる わく: どれかの ゆびが ちかづいている わく */
+function pzHotSync(){P.hot=-1;P.hots=new Set();for(const d of drags.values())if(d.hot>=0){P.hots.add(d.hot);P.hot=d.hot;}}
+function endDrag(e){
+  const d=drags.get(e.pointerId);if(!d)return;drags.delete(e.pointerId);
+  try{lcv.releasePointerCapture(e.pointerId);}catch(_){}
+  holdSync(drags,pzHold);pzHotSync();
+  const L=d.L,moved=d.moved;
+  if(L.st!=='drag')return;
   if(!moved){L.st='free';L.bx=L.x;L.by=L.y;L.tap=1;return;}
   /* ただしい ばしょが ちかければ すいこむ(ひろめに うけとめる) */
-  let mi=-1,md=1e9;P.slots.forEach((sl,k)=>{if(P.filled[k]||P.chars[k]!==L.ch)return;const d=Math.hypot(L.tx-sl.x,L.ty-sl.y);if(d<md){md=d;mi=k;}});
+  let mi=-1,md=1e9;P.slots.forEach((sl,k)=>{if(P.filled[k]||P.chars[k]!==L.ch)return;const dd=Math.hypot(L.tx-sl.x,L.ty-sl.y);if(dd<md){md=dd;mi=k;}});
   if(mi>=0&&md<P.sz*1.3){chime(mi+P.arrived,true);L.chimed=true;P.filled[mi]=true;L.slot=mi;L.st='snap';L.age=0;L.fresh=true;L.sx=L.x;L.sy=L.y;if(!save.tutDrag){save.tutDrag=true;stopFinger();}return;}
-  let ni=-1,nd=1e9;P.slots.forEach((sl,k)=>{if(P.filled[k])return;const d=Math.hypot(L.tx-sl.x,L.ty-sl.y);if(d<nd){nd=d;ni=k;}});
+  let ni=-1,nd=1e9;P.slots.forEach((sl,k)=>{if(P.filled[k])return;const dd=Math.hypot(L.tx-sl.x,L.ty-sl.y);if(dd<nd){nd=dd;ni=k;}});
   if(ni>=0&&nd<P.sz*.8){sfx('boo',true);L.st='back';L.fresh=true;L.age=0;L.shake=1;L.sx=L.x;L.sy=L.y;L.tx=L.px0;L.ty=L.py0;return;}
   L.st='free';L.bx=L.x;L.by=L.y;
 }
-lcv.addEventListener('pointerup',endDrag);lcv.addEventListener('pointercancel',endDrag);
+lcv.addEventListener('pointerup',endDrag);lcv.addEventListener('pointercancel',endDrag);lcv.addEventListener('lostpointercapture',endDrag);
 function drawPuzzle(t,dt){
   /* きれつの はいった ものの がぞう */
   pc.clearRect(0,0,PW,PH);
@@ -2216,7 +2233,7 @@ function drawPuzzle(t,dt){
   if(P.done&&P.dance)P.doneT+=dt;
   P.slots.forEach((s,i)=>{
     if(P.filled[i])return;
-    const hot=P.hot===i,g=glyph(P.chars[i],'g',px,hot?2:1);
+    const hot=!!(P.hots&&P.hots.has(i)),g=glyph(P.chars[i],'g',px,hot?2:1);
     if(hot){const q=.5+.5*Math.sin(t*10);const gr=lc.createRadialGradient(s.x,s.y,0,s.x,s.y,P.sz*.95);gr.addColorStop(0,`rgba(255,226,122,${.55+.25*q})`);gr.addColorStop(1,'rgba(255,226,122,0)');lc.fillStyle=gr;lc.fillRect(s.x-P.sz,s.y-P.sz,P.sz*2,P.sz*2);}
     lc.drawImage(g,s.x-P.sz/2,s.y-P.sz/2,P.sz,P.sz);
   });
@@ -4486,7 +4503,7 @@ const LB_WEATHER={'ゆき':'snow','ゆきだるま':'snow','にじ':'rainbow','�
 const LB_PATS=['rain','fountain','tornado','parade','pops','flutter'],LB_RARES=['gold','smoke','double'];
 const LB_CHEER=['わあ!','すごい!','きれい!','やったあ!','わーい!','いいね!'];
 const LB_BOOKCOL=['#6a8ad8','#e8606a','#7fcf8f','#b08ae0','#ffa850','#5ab8f0','#f5a0c0','#4fd0c8'];
-const LB={w:'',it:null,sp:null,chars:[],hidden:new Set(),slots:[],L:[],phase:'idle',t:0,weird:0,weirdT:0,weirdSlot:null,parts:[],m:null,morph:null,wpart:[],wkey:'',aud:[],notes:[],spPop:0,wordA:1,mist:0,hintCool:0,drag:null,dust:null,read:null,tok:0,pat:'rand',forceRare:null,rareRate:.15,BG:null,HBG:null,sz:50,melT:0,spPos:null,hide:1,cand:3,
+const LB={w:'',it:null,sp:null,chars:[],hidden:new Set(),slots:[],L:[],phase:'idle',t:0,weird:0,weirdT:0,weirdSlot:null,parts:[],m:null,morph:null,wpart:[],wkey:'',aud:[],notes:[],spPop:0,wordA:1,mist:0,hintCool:0,drags:new Map(),hold:{L:null},dust:null,read:null,tok:0,pat:'rand',forceRare:null,rareRate:.15,BG:null,HBG:null,sz:50,melT:0,spPos:null,hide:1,cand:3,
   books:[],openT:0,openFrom:null,shT:0,shFrom:null,shTo:null,hop:0,wHop:0,tmp:0,react:0,audMsg:[],fwd:null,beat:-1};
 
 /* ---- ことばの メロディ: 50おんの ならびが たかさに なる(あ行は ひくく、わ行は たかい) ---- */
@@ -4524,7 +4541,7 @@ function lbDomColor(it){
 function lbStart(w,fromHall){
   const it=ITEMS.find(i=>i[0]===w);if(!it)return;
   LB.tok++;stopHold(true);
-  LB.w=w;LB.it=it;LB.sp=spr(it[1],it[2]);LB.chars=[...w];LB.phase=fromHall?'open':'clean';LB.openT=0;LB.t=0;LB.m=null;LB.morph=null;LB.parts.length=0;LB.weird=0;LB.weirdSlot=null;LB.drag=null;LB.notes=[];LB.spPop=0;LB.wordA=1;LB.mist=0;LB.read=null;LB.react=0;LB.audMsg=[];
+  LB.w=w;LB.it=it;LB.sp=spr(it[1],it[2]);LB.chars=[...w];LB.phase=fromHall?'open':'clean';LB.openT=0;LB.t=0;LB.m=null;LB.morph=null;LB.parts.length=0;LB.weird=0;LB.weirdSlot=null;lbDragReset();LB.notes=[];LB.spPop=0;LB.wordA=1;LB.mist=0;LB.read=null;LB.react=0;LB.audMsg=[];
   const n=LB.chars.length,wins=save.libWins||0,hideN=Math.max(1,Math.min(wins>=3&&n>=3?2:1,n-1));
   LB.hide=hideN;
   const cand0=[...Array(n).keys()].filter(i=>!NOLEARN.includes(LB.chars[i]));
@@ -4591,22 +4608,27 @@ lbcv.addEventListener('pointerdown',e=>{
   if(lbIn(p,LBHINT)){lbHint();return;}
   if(lbAudTap(p))return;
   for(let i=LB.L.length-1;i>=0;i--){const L=LB.L[i];if(L.st!=='free'||L.appear<.5)continue;
-    if(Math.abs(p.x-L.x)<LB.sz*.6&&Math.abs(p.y-L.y)<LB.sz*.6){try{lbcv.setPointerCapture(e.pointerId);}catch(_){}L.st='drag';L.tx=L.x;L.ty=L.y;LB.drag={L,dx:L.x-p.x,dy:L.y-p.y};startHold(L.ch);return;}}
+    if(Math.abs(p.x-L.x)<LB.sz*.6&&Math.abs(p.y-L.y)<LB.sz*.6){try{lbcv.setPointerCapture(e.pointerId);}catch(_){}L.st='drag';L.tx=L.x;L.ty=L.y;
+      LB.drags.set(e.pointerId,{L,dx:L.x-p.x,dy:L.y-p.y,ready:true});holdSync(LB.drags,LB.hold,true);return;}}
 });
 lbcv.addEventListener('pointermove',e=>{
   const p=lbPos(e);
   if(LB.phase==='clean'&&LB.dust&&LB.dust.last){const d=LB.dust,dx=p.x-d.last.x,dy=p.y-d.last.y,dist=Math.hypot(dx,dy);
     if(dist>=10){const n=Math.floor(dist/10);for(let i=1;i<=n;i++)lbWipe(d.last.x+dx*i/n,d.last.y+dy*i/n);d.last={x:p.x,y:p.y};}return;}
-  if(!LB.drag)return;const L=LB.drag.L;L.tx=Math.max(20,Math.min(LBW-20,p.x+LB.drag.dx));L.ty=Math.max(20,Math.min(LBH-20,p.y+LB.drag.dy));
+  const d=LB.drags.get(e.pointerId);if(!d)return;const L=d.L;L.tx=Math.max(20,Math.min(LBW-20,p.x+d.dx));L.ty=Math.max(20,Math.min(LBH-20,p.y+d.dy));
 });
-function lbRelease(){
+function lbDragReset(){if(LB.drags.size||LB.hold.L)stopHold(true);LB.drags.clear();LB.hold.L=null;}
+function lbRelease(e){
   if(LB.dust)LB.dust.last=null;
-  if(!LB.drag)return;const L=LB.drag.L;LB.drag=null;stopHold(true);
+  const d=LB.drags.get(e.pointerId);if(!d)return;LB.drags.delete(e.pointerId);
+  try{lbcv.releasePointerCapture(e.pointerId);}catch(_){}
+  holdSync(LB.drags,LB.hold,true);
+  const L=d.L;if(L.st!=='drag')return;
   let best=null,bd=1e9;for(const s of LB.slots){if(s.filled||s.reserved)continue;const d=Math.hypot(s.x-L.x,s.y-L.y);if(d<bd){bd=d;best=s;}}
   if(best&&bd<LB.sz*1.3){L.st='snap';L.slot=best.i;L.sx=L.x;L.sy=L.y;L.age=0;L.fresh=true;best.reserved=true;}
   else{L.st='free';L.bx=L.x;L.by=L.y;}
 }
-lbcv.addEventListener('pointerup',lbRelease);lbcv.addEventListener('pointercancel',lbRelease);
+lbcv.addEventListener('pointerup',lbRelease);lbcv.addEventListener('pointercancel',lbRelease);lbcv.addEventListener('lostpointercapture',lbRelease);
 function lbArrive(L){
   const s=LB.slots[L.slot];s.reserved=false;
   if(L.ch===s.ch){
@@ -4819,7 +4841,7 @@ function lbBuildHallBG(){
   LB.HBG=c;
 }
 function lbEnterHall(){
-  LB.tok++;stopHold(true);LB.phase='hall';LB.t=0;LB.m=null;LB.morph=null;LB.read=null;LB.drag=null;LB.parts.length=0;LB.hop=0;LB.wHop=0;LB.newBook=false;LB.audMsg=[];
+  LB.tok++;stopHold(true);LB.phase='hall';LB.t=0;LB.m=null;LB.morph=null;LB.read=null;lbDragReset();LB.parts.length=0;LB.hop=0;LB.wHop=0;LB.newBook=false;LB.audMsg=[];
   lbBuildHallBG();
   const ws=lbPickChoices();
   LB.books=ws.map((w,i)=>{const it=ITEMS.find(q=>q[0]===w);return{w,it,sp:spr(it[1],it[2]),col:LB_BOOKCOL[(i*3+(Math.random()*8|0))%LB_BOOKCOL.length],isNew:!(save.libDone||{})[w],x:100+i*80,y:396,sx:180,sy:-60,t:-i*.28,landed:false,seed:Math.random()*9,sel:false};});
@@ -5252,7 +5274,7 @@ $('#tFan').addEventListener('click',()=>fanfare());
 $('#tVoice').addEventListener('click',()=>say('おとが でるよ'));
 $('#tBoth').addEventListener('click',()=>{say('あ');setTimeout(()=>chime(4),300);setTimeout(()=>chime(6),700);});
 $('#bRoomBack').addEventListener('click',()=>{$('#clear').classList.remove('on');show('home');});
-$('#bPzBack').addEventListener('click',()=>{if(P.dirty){P.dirty=false;persist();}stopFinger();stopVoice(true);drag=null;P.tok++;show('room');updateRoomHud();});
+$('#bPzBack').addEventListener('click',()=>{if(P.dirty){P.dirty=false;persist();}stopFinger();stopVoice(true);drags.clear();pzHold.L=null;pzHotSync();P.tok++;show('room');updateRoomHud();});
 $('#bHear').addEventListener('click',()=>{initAudio();say(P.word);});
 $('#bClNext').addEventListener('click',()=>{initAudio();leaveClient();});
 const canShop=()=>Object.keys(save.got).length>0;
