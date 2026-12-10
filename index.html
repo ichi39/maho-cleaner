@@ -26,6 +26,7 @@ canvas{image-rendering:pixelated;image-rendering:crisp-edges}
 #title .sub{font-size:clamp(13px,3.4vw,18px);color:#fff;text-shadow:0 2px 0 #b07aa8;letter-spacing:.3em}
 #title h1{margin:.1em 0;font-size:clamp(32px,9vw,60px);color:#fffaf0;letter-spacing:.04em;
  text-shadow:2px 2px 0 #d87aa0,-2px -2px 0 #d87aa0,2px -2px 0 #d87aa0,-2px 2px 0 #d87aa0,0 5px 0 #b05a86,0 0 18px #fff}
+#title h1{-webkit-touch-callout:none}
 #title .tag{font-size:clamp(13px,3.6vw,18px);color:#fff;text-shadow:0 2px 0 #b07aa8}
 #title .btns{position:absolute;left:0;right:0;bottom:7vh;display:flex;flex-direction:column;align-items:center;gap:14px}
 /* stages */
@@ -5287,6 +5288,18 @@ function refreshLocks(){
 onShow.title=refreshLocks;
 refreshLocks();
 $('#bReset').addEventListener('click',()=>{const ans=prompt('ぜんぶ きえて さいしょから やりなおします。\nやりなおすなら「はい」と いれてね');if(ans===null)return;const a=ans.trim();if(a==='はい'){try{localStorage.removeItem('maho-cleaner-3');}catch(e){}location.reload();}else if(a.toLowerCase()==='dev'){location.href='dev/index.html';}});
+/* おとな むけ: タイトルの文字を 3びょう ながおしすると、ゲーム一覧(SimpleGames)へ もどれる。
+   こどもが きづかないよう 見た目は なにも かえず、ごタップ よけに さいごに 「移動」(かんじ)の にゅうりょくを もとめる。 */
+(()=>{const h=$('#title h1');let tm=null,sx=0,sy=0;
+  const stop=()=>{if(tm){clearTimeout(tm);tm=null;}};
+  h.addEventListener('pointerdown',e=>{stop();sx=e.clientX;sy=e.clientY;
+    tm=setTimeout(()=>{tm=null;if(screen!=='title')return;
+      const ans=prompt('【保護者の方へ】\nゲーム一覧（SimpleGames）に移動します。\n移動する場合は「移動」と漢字で入力してください。');
+      if(ans!==null&&ans.trim()==='移動')location.href='https://ichi39.github.io/SimpleGames/';},3000);});
+  h.addEventListener('pointermove',e=>{if(Math.hypot(e.clientX-sx,e.clientY-sy)>12)stop();});
+  ['pointerup','pointercancel','pointerleave'].forEach(k=>h.addEventListener(k,stop));
+  h.addEventListener('contextmenu',e=>e.preventDefault());
+})();
 renderSndBtns();
 updateVoiceNote();setTimeout(()=>{pickVoice();updateVoiceNote();},1500);
 let last=0;
